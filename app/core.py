@@ -20,7 +20,6 @@ import os
 import math
 import posixpath
 import re
-import tempfile
 import urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -347,15 +346,18 @@ def make_plan(lib: Library, s: Settings) -> Plan:
         raise ValueError("Worker count must be positive and trim samples cannot be negative.")
     if not math.isfinite(s.offset_ms):
         raise ValueError("The cue offset must be a finite number.")
-    values = (s.loudness_low, s.loudness_high, s.true_peak, s.max_boost, s.max_cut)
-    if not all(math.isfinite(v) for v in values):
-        raise ValueError("Loudness settings must be finite numbers.")
-    if not -30 <= s.loudness_low < s.loudness_high <= -5:
-        raise ValueError("Choose a loudness range between -30 and -5 LUFS, with the lower edge first.")
-    if not -6 <= s.true_peak <= -0.5 or not 0 <= s.max_boost <= 12 or not 0 <= s.max_cut <= 12:
-        raise ValueError("Choose peak headroom from -6 to -0.5 dBTP and adjustment caps from 0 to 12 dB.")
-    if s.normalize and s.xml_only:
-        raise ValueError("Turn off XML only to match track loudness; this option needs audio analysis and encoding.")
+    if s.normalize:
+        # Unused when matching is off; the GUI disables these controls then,
+        # so a leftover bad value must not block an ordinary conversion.
+        values = (s.loudness_low, s.loudness_high, s.true_peak, s.max_boost, s.max_cut)
+        if not all(math.isfinite(v) for v in values):
+            raise ValueError("Loudness settings must be finite numbers.")
+        if not -30 <= s.loudness_low < s.loudness_high <= -5:
+            raise ValueError("Choose a loudness range between -30 and -5 LUFS, with the lower edge first.")
+        if not -6 <= s.true_peak <= -0.5 or not 0 <= s.max_boost <= 12 or not 0 <= s.max_cut <= 12:
+            raise ValueError("Choose peak headroom from -6 to -0.5 dBTP and adjustment caps from 0 to 12 dB.")
+        if s.xml_only:
+            raise ValueError("Turn off XML only to match track loudness; this option needs audio analysis and encoding.")
     convertible = [t for t in lib.tracks.values() if t.ext in LOSSLESS_EXTS | PROBE_EXTS]
     # Detect the source folder from the WHOLE collection, not just the chosen
     # playlists, so a test run and the full run put files in the same place.
@@ -405,8 +407,9 @@ def make_plan(lib: Library, s: Settings) -> Plan:
     # and a custom XML path must never replace audio (or an encoder's .part).
     protected = {_path_key(t.path) for t in lib.tracks.values() if t.track_id not in earlier}
     protected.update((_path_key(lib.xml_path), _path_key(s.xml_path)))
-    output_paths = [out_xml, os.path.splitext(out_xml)[0] + "_failures.txt"]
-    output_paths.extend(p for j in jobs for p in (j.dst, j.dst + ".part", outputs.record_path(j.dst)))
+    output_paths = [out_xml, out_xml + ".part", os.path.splitext(out_xml)[0] + "_failures.txt"]
+    output_paths.extend(p for j in jobs for p in (j.dst, j.dst + ".part", outputs.record_path(j.dst),
+                                                  outputs.record_path(j.dst) + ".part"))
     seen: Set[str] = set()
     for path in output_paths:
         key = _path_key(path)
@@ -536,9 +539,10 @@ def write_xml(lib: Library, plan: Plan, s: Settings,
     ET.indent(out)
     os.makedirs(os.path.dirname(plan.out_xml) or ".", exist_ok=True)
     # Publish only a complete XML, preserving the previous export on failure.
-    fd, tmp = tempfile.mkstemp(prefix=".cuecarry-", suffix=".xml", dir=os.path.dirname(plan.out_xml) or ".")
+    # A fixed temp name: a leftover from a crash is replaced by the next export.
+    tmp = plan.out_xml + ".part"
     try:
-        with os.fdopen(fd, "wb") as stream:
+        with open(tmp, "wb") as stream:
             ET.ElementTree(out).write(stream, encoding="UTF-8", xml_declaration=True)
         os.replace(tmp, plan.out_xml)
     finally:

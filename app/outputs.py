@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from typing import Dict, List
 
 
@@ -96,10 +95,9 @@ def matches(job, settings) -> bool:
 
 def publish_record(dst: str, record: dict) -> None:
     """The audio was verified before publication; a missing record forces retry."""
-    fd, tmp = tempfile.mkstemp(prefix=".cuecarry-", suffix=".json",
-                               dir=os.path.dirname(dst) or ".")
+    tmp = record_path(dst) + ".part"      # fixed name: a crash leftover is reused
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        with open(tmp, "w", encoding="utf-8") as stream:
             json.dump(record, stream, allow_nan=False, indent=2)
             stream.write("\n")
         os.replace(tmp, record_path(dst))

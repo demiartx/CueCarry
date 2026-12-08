@@ -122,7 +122,7 @@ def test_mp3_path_for_matches_the_plan(tmp_path):
         core.mp3_path_for(str(tmp_path / "Elsewhere" / "b.flac"), str(music), "/out")
 
 
-@pytest.mark.parametrize("target", ["source", "mp3", "part", "failures"])
+@pytest.mark.parametrize("target", ["source", "mp3", "part", "failures", "xml part", "record part"])
 def test_custom_xml_cannot_replace_audio_or_encoder_files(tmp_path, target):
     lib, settings = make_library(tmp_path, ["track.flac"])
     mp3 = str(tmp_path / "Music MP3" / "track.mp3")
@@ -135,6 +135,13 @@ def test_custom_xml_cannot_replace_audio_or_encoder_files(tmp_path, target):
         path.write_bytes(b"original audio")
         lib.tracks["extra"] = core.Track("extra", str(path), ".txt", ET.Element("TRACK"))
         settings.out_xml = str(path.with_name("export.xml"))
+    elif target == "xml part":
+        # The XML's own temp file would replace a source file.
+        settings.out_xml = str(Path(next(iter(lib.tracks.values())).path).with_suffix(""))
+        Path(settings.out_xml + ".part").write_bytes(b"original audio")
+        lib.tracks["extra"] = core.Track("extra", settings.out_xml + ".part", ".part", ET.Element("TRACK"))
+    elif target == "record part":
+        settings.out_xml = mp3 + ".cuecarry.json.part"
     else:
         settings.out_xml = mp3 + (".part" if target == "part" else "")
     with pytest.raises(ValueError, match="source file|same path"):
