@@ -6,6 +6,21 @@ untouched, and the tests check actual audio timing. Those are especially helpful
 choices for a tool people will trust with their music libraries. The suggestions
 below build on that work and keep the first change small.
 
+## Since this review
+
+This document describes the code as of #1 and is kept as written. Later
+changes that affect it:
+
+| Topic | Now |
+|---|---|
+| XML exports use a unique temporary file | Every output uses one fixed temporary name: `rekordbox_mp3.xml.part`, `name.mp3.part`, `name.mp3.cuecarry.json.part`. A file left by a crash is overwritten and removed by the next run instead of piling up (#4). |
+| Follow-up: unique per-run audio temporary files | Not taken, for the same reason. Two runs writing to one output folder at the same time are still unsupported. |
+| Protect originals | MP3s made by an earlier run that were imported into rekordbox and exported again are recognized as outputs, not sources, so re-running works. They are listed once in the new XML (#2). |
+| Folder checks | The source-folder check and the MP3 path mapping now share one helper. Relative source folders and linked folders map to the right subfolders, keeping the XML's spelling of folder names (#3). |
+| Follow-up: path cases | Linked-folder and relative-root cases now have tests (#3). Drive-root and UNC share cases still don't. |
+| Follow-up: verify existing outputs before resuming | Done for matched outputs through `.cuecarry.json` records. They compare only the tags written into the MP3, so rekordbox-only edits such as play count no longer force a re-encode (#3). Plain conversions still trust that the MP3 exists. |
+| Loudness settings validation | Loudness values are checked only when matching is on (#4). |
+
 ## Changes in this pass
 
 No confirmed P0 issue was found in this source review. Here P0 means an immediate,
