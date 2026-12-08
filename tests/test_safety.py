@@ -2,6 +2,7 @@
 # Copyright (C) 2026 CueCarry contributors
 """File safety regressions that run without Qt or ffmpeg."""
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -33,6 +34,42 @@ def test_colliding_mp3_paths_rejected_before_encoding(tmp_path, names):
         core.make_plan(lib, settings)
     assert not (tmp_path / "Music MP3").exists()
     assert all(Path(t.path).read_bytes() == b"original audio" for t in lib.tracks.values())
+
+
+def test_reimported_mp3s_do_not_block_the_next_run(tmp_path):
+    # Name with an accent and brackets: rekordbox writes these escapes in
+    # lowercase (%c3%b6, %5b), unlike path_to_loc.
+    lib, settings = make_library(tmp_path, ["Altöm/track [feat. X].flac"])
+    mp3 = tmp_path / "Music MP3" / "Altöm" / "track [feat. X].mp3"
+    mp3.parent.mkdir(parents=True)
+    mp3.write_bytes(b"earlier output")
+    location = re.sub(r"%[0-9A-F]{2}", lambda m: m.group().lower(), core.path_to_loc(str(mp3)))
+    assert location != core.path_to_loc(str(mp3))
+    # What rekordbox's next export holds: the MP3 is a track too, new TrackID.
+    tracks = "".join(f'<TRACK TrackID="{t.track_id}" Location="{t.element.get("Location")}" />'
+                     for t in lib.tracks.values())
+    tracks += f'<TRACK TrackID="99" Kind="MP3 File" Location="{location}" />'
+    Path(settings.xml_path).write_text(
+        f'<DJ_PLAYLISTS><COLLECTION>{tracks}</COLLECTION><PLAYLISTS><NODE Type="0" Name="ROOT" />'
+        '</PLAYLISTS></DJ_PLAYLISTS>', encoding="utf-8")
+    lib = core.load_library(settings.xml_path)
+
+    plan = core.make_plan(lib, settings)
+
+    assert [j.dst for j in plan.jobs] == [core.norm(str(mp3))]
+    assert plan.keep == []                        # listed once, as the job
+    assert plan.todo(overwrite=False) == []       # already converted: skipped
+    assert mp3.read_bytes() == b"earlier output"
+
+
+def test_reimport_does_not_unprotect_other_mp3s(tmp_path):
+    # An MP3 that is NOT a planned output stays protected and kept.
+    lib, settings = make_library(tmp_path, ["track.flac", "other.mp3"])
+    plan = core.make_plan(lib, settings)
+    assert [t.path for t in plan.keep] == [str(tmp_path / "Music" / "other.mp3")]
+    settings.out_xml = str(tmp_path / "Music" / "other.mp3")
+    with pytest.raises(ValueError, match="source file"):
+        core.make_plan(lib, settings)
 
 
 @pytest.mark.parametrize("target", ["source", "mp3", "part", "failures"])

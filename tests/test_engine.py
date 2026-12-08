@@ -182,6 +182,32 @@ def test_rerun_skips_and_xml_only(library):
     assert t["Title 1"].find("POSITION_MARK").get("Start") == "1.010"
 
 
+def test_rerun_after_reimporting_mp3s_into_rekordbox(library):
+    tmp, xml, music = library
+    out = os.path.join(music + " MP3", "rekordbox_mp3.xml")
+    cli.main([xml, "--src-root", music, "--playlist", "Set"])
+    mp3 = os.path.join(music + " MP3", "A", "flac track.mp3")
+    before = os.path.getmtime(mp3)
+    # The user imports the MP3s and exports the collection again: every
+    # converted MP3 is now a track of its own, under a new TrackID.
+    converted = [t for t in ET.parse(out).getroot().find("COLLECTION").findall("TRACK")
+                 if t.get("Kind") == "MP3 File"]
+    assert len(converted) == 2                                  # FLAC and ALAC
+    tree = ET.parse(xml)
+    col = tree.getroot().find("COLLECTION")
+    for i, t in enumerate(converted):
+        t.set("TrackID", str(100 + i))
+        col.append(t)
+    tree.write(xml, encoding="UTF-8", xml_declaration=True)
+
+    assert cli.main([xml, "--src-root", music, "--playlist", "Set"]) == 0
+
+    assert os.path.getmtime(mp3) == before                     # not re-encoded
+    locations = [t.get("Location") for t in ET.parse(out).getroot().find("COLLECTION").findall("TRACK")]
+    assert len(locations) == len(set(locations))                # each file listed once
+    assert loc(core.norm(mp3)) in locations
+
+
 def test_output_xml_location(library):
     tmp, xml, music = library
     lib = core.load_library(xml)

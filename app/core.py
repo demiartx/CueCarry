@@ -346,9 +346,17 @@ def make_plan(lib: Library, s: Settings) -> Plan:
         else:
             skipped.append((t, f"unsupported file type ({t.ext or 'none'})"))
     jobs.sort(key=lambda j: j.track.path.lower())
+    # MP3s from an earlier run that were imported into rekordbox and exported
+    # again sit exactly where their jobs write. They are this tool's output,
+    # not sources: list them once (as the job) and don't guard them as sources.
+    # Plan.todo still skips them unless overwrite is on.
+    planned = {_path_key(j.dst) for j in jobs}
+    earlier = {t.track_id for t in lib.tracks.values()
+               if t.ext in KEEP_EXTS and _path_key(t.path) in planned}
+    keep = [t for t in keep if t.track_id not in earlier]
     # Check before starting any workers: two source formats can share a stem,
     # and a custom XML path must never replace audio (or an encoder's .part).
-    protected = {_path_key(t.path) for t in lib.tracks.values()}
+    protected = {_path_key(t.path) for t in lib.tracks.values() if t.track_id not in earlier}
     protected.update((_path_key(lib.xml_path), _path_key(s.xml_path)))
     output_paths = [out_xml, os.path.splitext(out_xml)[0] + "_failures.txt"]
     output_paths.extend(p for j in jobs for p in (j.dst, j.dst + ".part", outputs.record_path(j.dst)))
