@@ -68,6 +68,8 @@ Your original files and your rekordbox collection are never changed. The app wri
    - b. Import the **MP3** folder as in step 4.
    - c. For MP3s in no playlist: **rekordbox xml > All Tracks**, select all, right-click, **Import To Collection**.
 
+**Running again after importing:** you can export your collection again with the MP3s in it and run CueCarry on that export. The MP3s it made earlier are recognized and skipped. They're listed once in the new XML, with cues taken from the original files.
+
 **Importing again:** rekordbox can keep old cue data for tracks it already has. Remove those MP3s from the Collection before importing them again.
 
 ## Menus and options
@@ -123,7 +125,10 @@ Start and takes extra time. Stop also cancels analysis and verification.
 The small `.mp3.cuecarry.json` files beside matched MP3s let CueCarry check settings
 and file fingerprints before reusing a conversion. Keep them with your outputs.
 Changing the range, timing, bitrate, or source triggers conversion again for
-recognized matched outputs. Existing files with missing or unrecognized records
+recognized matched outputs. So does editing a track's tags in rekordbox (title,
+artist, album, genre, key, year, BPM and the like), since they're written into the MP3.
+Play counts, ratings, colours and other rekordbox-only fields don't.
+Existing files with missing or unrecognized records
 require another output folder or **Re-encode MP3s that already exist**. Matching cannot be
 combined with **XML only**, since it needs to process audio.
 
@@ -175,6 +180,7 @@ From source, use `py -m app` in place of `cuecarry-cli.exe`.
 
 For matching, `--true-peak` sets the peak ceiling (default -1 dBTP), and
 `--max-boost` / `--max-cut` set the adjustment caps (default 6 dB each).
+Without `--normalize`, these and the loudness range options are ignored.
 
 ## Troubleshooting
 
@@ -217,9 +223,11 @@ py -m pytest -q                                 # tests (needs ffmpeg with libmp
 |---|---|
 | `app/core.py` | The engine: reads the XML, plans the conversion, shifts cues, writes the new XML. No window code |
 | `app/encoder.py` | Everything that talks to ffmpeg: finding it, probing files, encoding, calibration tracks |
+| `app/loudness.py` | Loudness matching decisions: reads ffmpeg's measurements and picks one constant gain per track |
+| `app/outputs.py` | The ID3 tags written into each MP3, and the `.cuecarry.json` records that decide whether a matched MP3 can be reused |
 | `app/gui.py` | The window (Qt for Python) |
 | `app/cli.py` | The command line |
-| `tests/` | End-to-end tests with real audio, including timing checks, plus a window test |
+| `tests/` | `test_engine.py`: end-to-end runs with real audio, including timing checks and re-running after importing. `test_safety.py`: file-safety and path checks, no ffmpeg needed. `test_loudness.py`: loudness matching and resuming. `test_gui.py`: the window |
 | `packaging/` | The PyInstaller recipe and the Windows build script |
 | `tools/` | The screenshot maker |
 
