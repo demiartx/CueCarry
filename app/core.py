@@ -90,15 +90,54 @@ def norm(p: str) -> str:
     return posixpath.normpath(p.replace("\\", "/")).rstrip("/")
 
 
+def _resolved(p: str) -> str:
+    """Actual location: absolute, directory links followed, forward slashes."""
+    return os.path.realpath(os.path.abspath(p)).replace("\\", "/").rstrip("/")
+
+
 def _path_key(p: str) -> str:
     """Compare actual locations, including relative paths and directory links."""
-    return os.path.realpath(os.path.abspath(p)).replace("\\", "/").rstrip("/").casefold()
+    return _resolved(p).casefold()
+
+
+def _lexical(p: str) -> str:
+    """Absolute path as spelled (no links followed), forward slashes."""
+    return norm(os.path.abspath(p))
+
+
+def _below(parts: List[str], root_parts: List[str]) -> Optional[str]:
+    if len(parts) < len(root_parts) or any(
+            a.casefold() != b.casefold() for a, b in zip(parts, root_parts)):
+        return None
+    return "/".join(parts[len(root_parts):])
+
+
+def _root(root: str) -> tuple:
+    return _resolved(root).split("/"), _lexical(root).split("/")
+
+
+def _rel(path: str, root: tuple) -> Optional[str]:
+    """The part of `path` below a `_root(...)` folder ("" for the folder
+    itself), or None if outside. Folder by folder, case-insensitive."""
+    resolved = _below(_resolved(path).split("/"), root[0])
+    if resolved is None:
+        return None
+    # Keep the spelling from the XML when it names the same place: if "SOSA"
+    # became "Sosa" (its case on disk), rekordbox could see a new track.
+    lexical = _below(_lexical(path).split("/"), root[1])
+    return lexical if lexical is not None and lexical.casefold() == resolved.casefold() else resolved
+
+
+def rel_under(path: str, root: str) -> Optional[str]:
+    """`path` relative to folder `root`, both resolved the same way, or None.
+    Deciding "inside?" and building the MP3 path from this one answer keeps
+    them from disagreeing (relative roots, junctions, symlinks, mapped drives)."""
+    return _rel(path, _root(root))
 
 
 def is_under(path: str, root: str) -> bool:
     """True if `path` is inside folder `root`. Case-insensitive, like Windows."""
-    a, b = _path_key(path), _path_key(root)
-    return a == b or a.startswith(b + "/")
+    return rel_under(path, root) is not None
 
 
 def common_folder(paths: List[str]) -> str:
@@ -145,11 +184,17 @@ def detect_src_root(paths: List[str]) -> str:
     return common_folder(biggest)
 
 
-def mp3_path_for(src: str, src_root: str, dst_root: str) -> str:
-    """Same subfolders under dst_root, extension changed to .mp3."""
-    rel = norm(src)[len(norm(src_root)):].lstrip("/")
+def _mp3_for_rel(rel: str, dst_root: str) -> str:
     stem, _ = posixpath.splitext(rel)
     return posixpath.join(norm(dst_root), stem + ".mp3")
+
+
+def mp3_path_for(src: str, src_root: str, dst_root: str) -> str:
+    """Same subfolders under dst_root, extension changed to .mp3."""
+    rel = rel_under(src, src_root)
+    if not rel:
+        raise ValueError(f"Not inside the source folder: {src}")
+    return _mp3_for_rel(rel, dst_root)
 
 
 # =============================================================================
@@ -332,6 +377,7 @@ def make_plan(lib: Library, s: Settings) -> Plan:
     jobs: List[Job] = []
     keep: List[Track] = []
     skipped: List[tuple] = []
+    root = _root(src_root)                           # resolved once, not per track
     for tid in tracks_in_scope(lib, s):
         t = lib.tracks.get(tid)
         if t is None:
@@ -339,8 +385,9 @@ def make_plan(lib: Library, s: Settings) -> Plan:
         if t.ext in KEEP_EXTS:
             keep.append(t)
         elif t.ext in LOSSLESS_EXTS | PROBE_EXTS:
-            if is_under(t.path, src_root):
-                jobs.append(Job(t, mp3_path_for(t.path, src_root, dst_root), t.ext in PROBE_EXTS))
+            rel = _rel(t.path, root)
+            if rel:
+                jobs.append(Job(t, _mp3_for_rel(rel, dst_root), t.ext in PROBE_EXTS))
             else:
                 skipped.append((t, "outside the source folder"))
         else:

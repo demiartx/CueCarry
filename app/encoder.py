@@ -33,6 +33,7 @@ from typing import Callable, Dict, List, Optional
 
 from .core import ENCODER_DELAY_SAMPLES, Job, Plan, Settings, mp3_sample_rate
 from . import loudness, outputs
+from .outputs import TAG_MAP, tag_args  # noqa: F401  (kept importable from here)
 
 # On Windows, stop every ffmpeg run from flashing a console window.
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -127,6 +128,7 @@ def is_aac(ffmpeg: str, path: str) -> bool:
 #        - ID3v2.3 tags (the version DJ software reads most reliably)
 #        - cover art copied when present
 #        - tags from the rekordbox XML override the file's own tags
+#          (outputs.tag_args)
 #        - compensate/align modes leave out the LAME header (-write_xing 0) so
 #          every player sees the same start delay
 #        - align mode trims the delay off the start (atrim)
@@ -134,32 +136,6 @@ def is_aac(ffmpeg: str, path: str) -> bool:
 # If it goes wrong: the ffmpeg error is shown in the log and saved in the
 #        failures file; the first attempt keeps cover art, the second drops it.
 # =============================================================================
-
-TAG_MAP = [  # (rekordbox XML attribute, ID3 key ffmpeg understands)
-    ("Name", "title"), ("Artist", "artist"), ("Album", "album"),
-    ("Genre", "genre"), ("Composer", "composer"), ("Comments", "comment"),
-    ("Label", "publisher"), ("Remixer", "TPE4"), ("Grouping", "TIT1"),
-    ("Tonality", "TKEY"),
-]
-
-
-def tag_args(attrs: Dict[str, str]) -> List[str]:
-    args: List[str] = []
-    for attr, key in TAG_MAP:
-        v = attrs.get(attr, "")
-        if v:
-            args += ["-metadata", f"{key}={v}"]
-    year = attrs.get("Year", "0")
-    if year and year != "0":
-        args += ["-metadata", f"date={year}"]
-    try:
-        bpm = float(attrs.get("AverageBpm", "0") or 0)
-    except ValueError:
-        bpm = 0
-    if bpm > 0:
-        args += ["-metadata", f"TBPM={round(bpm)}"]
-    return args
-
 
 def ffmpeg_commands(ffmpeg: str, job: Job, s: Settings, tmp: str,
                     gain_db: Optional[float] = None, sample_rate: Optional[int] = None) -> List[List[str]]:
@@ -369,7 +345,7 @@ class Runner:
                     if outputs.fingerprint(job.track.path) != source:
                         raise ValueError("Source changed during encoding; please retry.")
                     record = {"version": 1, "source": source, "profile": outputs.profile(s),
-                              "tags": dict(job.track.element.attrib),
+                              "tags": tag_args(job.track.element.attrib),
                               "sample_rate": rate, "gain_db": gain, "reason": reason,
                               "input_lufs": before.integrated, "output_lufs": after.integrated,
                               "output_peak_dbtp": after.peak, "decoded_samples": after.samples}

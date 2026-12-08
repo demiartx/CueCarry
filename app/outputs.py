@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from typing import Dict, List
 
 
 def record_path(dst: str) -> str:
@@ -27,6 +28,34 @@ def profile(settings) -> dict:
             "max_cut": settings.max_cut}
 
 
+TAG_MAP = [  # (rekordbox XML attribute, ID3 key ffmpeg understands)
+    ("Name", "title"), ("Artist", "artist"), ("Album", "album"),
+    ("Genre", "genre"), ("Composer", "composer"), ("Comments", "comment"),
+    ("Label", "publisher"), ("Remixer", "TPE4"), ("Grouping", "TIT1"),
+    ("Tonality", "TKEY"),
+]
+
+
+def tag_args(attrs: Dict[str, str]) -> List[str]:
+    """The ID3 tags written into the MP3: the only track attributes that reach
+    the file. Matched copies are only stale when these change."""
+    args: List[str] = []
+    for attr, key in TAG_MAP:
+        v = attrs.get(attr, "")
+        if v:
+            args += ["-metadata", f"{key}={v}"]
+    year = attrs.get("Year", "0")
+    if year and year != "0":
+        args += ["-metadata", f"date={year}"]
+    try:
+        bpm = float(attrs.get("AverageBpm", "0") or 0)
+    except ValueError:
+        bpm = 0
+    if bpm > 0:
+        args += ["-metadata", f"TBPM={round(bpm)}"]
+    return args
+
+
 def read_record(dst: str) -> dict | None:
     try:
         with open(record_path(dst), encoding="utf-8") as stream:
@@ -34,6 +63,13 @@ def read_record(dst: str) -> dict | None:
         return record if isinstance(record, dict) else None
     except (OSError, ValueError):
         return None
+
+
+def _stored_tags(record: dict):
+    tags = record.get("tags")
+    # Records written before this change hold every rekordbox attribute;
+    # reduce them the same way so existing matched copies stay valid.
+    return tag_args(tags) if isinstance(tags, dict) else tags
 
 
 def matches(job, settings) -> bool:
@@ -48,7 +84,7 @@ def matches(job, settings) -> bool:
     try:
         output = fingerprint(job.dst)
         return (record.get("profile") == profile(settings)
-                and record.get("tags") == dict(job.track.element.attrib)
+                and _stored_tags(record) == tag_args(job.track.element.attrib)
                 and record.get("source") == fingerprint(job.track.path)
                 and record.get("output") == output
                 and isinstance(record.get("sample_rate"), int)

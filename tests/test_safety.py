@@ -2,7 +2,10 @@
 # Copyright (C) 2026 CueCarry contributors
 """File safety regressions that run without Qt or ffmpeg."""
 from pathlib import Path
+import os
 import re
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -70,6 +73,53 @@ def test_reimport_does_not_unprotect_other_mp3s(tmp_path):
     settings.out_xml = str(tmp_path / "Music" / "other.mp3")
     with pytest.raises(ValueError, match="source file"):
         core.make_plan(lib, settings)
+
+
+def make_folder_link(link, target):
+    """A Windows junction (no admin needed) or a POSIX symlink."""
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                       check=True, capture_output=True)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+@pytest.mark.parametrize("case", ["absolute", "relative root", "root via link", "track via link"])
+def test_mp3_paths_keep_subfolders_however_the_source_is_reached(tmp_path, monkeypatch, case):
+    lib, settings = make_library(tmp_path, ["Artist/a.flac"])
+    track = next(iter(lib.tracks.values()))
+    settings.dst_root = str(tmp_path / "Out")
+    if case == "relative root":
+        monkeypatch.chdir(tmp_path)
+        settings.src_root = "Music"
+    elif case in ("root via link", "track via link"):
+        make_folder_link(tmp_path / "DJ", tmp_path / "Music")
+        if case == "root via link":
+            settings.src_root = str(tmp_path / "DJ")
+        else:
+            track.path = str(tmp_path / "DJ" / "Artist" / "a.flac")
+    plan = core.make_plan(lib, settings)
+    assert [j.dst for j in plan.jobs] == [core.norm(str(tmp_path / "Out" / "Artist" / "a.mp3"))]
+    assert plan.skipped == []
+
+
+def test_mp3_paths_keep_the_xml_spelling(tmp_path):
+    # The XML says "SOSA", the folder on disk is "Sosa" (case-insensitive disks).
+    lib, settings = make_library(tmp_path, ["Sosa/a.flac"])
+    track = next(iter(lib.tracks.values()))
+    track.path = str(tmp_path / "Music" / "SOSA" / "a.flac")
+    if not os.path.exists(track.path):
+        pytest.skip("case-sensitive file system")
+    settings.dst_root = str(tmp_path / "Out")
+    plan = core.make_plan(lib, settings)
+    assert [j.dst for j in plan.jobs] == [core.norm(str(tmp_path / "Out" / "SOSA" / "a.mp3"))]
+
+
+def test_mp3_path_for_matches_the_plan(tmp_path):
+    music = tmp_path / "Music"
+    assert core.mp3_path_for(str(music / "A" / "b.flac"), str(music), "/out") == "/out/A/b.mp3"
+    with pytest.raises(ValueError, match="Not inside"):
+        core.mp3_path_for(str(tmp_path / "Elsewhere" / "b.flac"), str(music), "/out")
 
 
 @pytest.mark.parametrize("target", ["source", "mp3", "part", "failures"])

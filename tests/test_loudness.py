@@ -237,6 +237,20 @@ def test_resume_rejects_changed_settings_sources_and_outputs(tmp_path):
     assert not outputs.matches(job, s)
     lib.tracks["1"].element.set("Name", "Test")
     assert outputs.matches(job, s)
+    # rekordbox-only fields never reach the MP3, so they don't make it stale.
+    for attr, value in (("PlayCount", "7"), ("Rating", "255"), ("Colour", "0xFF0000"),
+                        ("DateAdded", "2026-12-07"), ("Kind", "FLAC File")):
+        lib.tracks["1"].element.set(attr, value)
+        assert outputs.matches(job, s), attr
+    # A record from before this change stored every attribute: still valid.
+    record = outputs.read_record(job.dst)
+    record["tags"] = dict(lib.tracks["1"].element.attrib, PlayCount="0")
+    Path(outputs.record_path(job.dst)).write_text(json.dumps(record), encoding="utf-8")
+    assert outputs.matches(job, s)
+    lib.tracks["1"].element.set("Artist", "Someone else")
+    assert not outputs.matches(job, s)
+    lib.tracks["1"].element.set("Artist", "DJ")
+    assert outputs.matches(job, s)
     before = src.stat()
     os.utime(src, ns=(before.st_atime_ns, before.st_mtime_ns + 1000000))
     assert not outputs.matches(job, s)
