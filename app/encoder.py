@@ -22,7 +22,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 # Imported from the submodule on purpose: on Python 3.15, once PySide6 is loaded,
@@ -317,9 +316,9 @@ class Runner:
         gain, reason = loudness.choose_gain(before, s.loudness_low, s.loudness_high,
                                             s.true_peak, s.max_boost, s.max_cut)
         os.makedirs(os.path.dirname(job.dst) or ".", exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".cuecarry-", suffix=".mp3.part",
-                                   dir=os.path.dirname(job.dst) or ".")
-        os.close(fd)
+        # Same fixed name as plain mode: a crash leftover is overwritten and
+        # removed by the next attempt instead of piling up.
+        tmp = job.dst + ".part"
         try:
             for attempt in range(3):
                 error = "ffmpeg failed"

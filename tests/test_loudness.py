@@ -67,6 +67,19 @@ def test_invalid_loudness_settings(tmp_path, field, value):
         core.make_plan(lib, settings)
 
 
+@pytest.mark.parametrize("field,value", [
+    ("loudness_low", math.nan), ("loudness_low", -6),   # -6 > the high edge (-8)
+    ("loudness_high", -31), ("true_peak", 0), ("max_boost", math.inf), ("max_cut", -1),
+])
+def test_loudness_settings_are_ignored_when_matching_is_off(tmp_path, field, value):
+    # The GUI greys these out when matching is off, so a leftover bad value
+    # (or a stray CLI flag) must not block an ordinary conversion.
+    from tests.test_safety import make_library
+    lib, settings = make_library(tmp_path, ["track.flac"])
+    setattr(settings, field, value)
+    assert len(core.make_plan(lib, settings).jobs) == 1
+
+
 def test_default_is_off_and_cli_can_select_range():
     assert not cli.settings_from(cli.parse_args(["collection.xml"])).normalize
     s = cli.settings_from(cli.parse_args(["collection.xml", "--normalize", "--loudness-low", "-13",
@@ -142,6 +155,24 @@ def audio_library(tmp_path, expression, rate=44100, mode="compensate", codec="fl
     plan = core.make_plan(lib, s)
     runner = encoder.Runner(FFMPEG, plan, s, lambda *args: None)
     return src, lib, s, plan, runner
+
+
+@audio
+def test_temp_files_left_by_a_crash_are_replaced_not_piled_up(tmp_path):
+    src, lib, s, plan, runner = audio_library(tmp_path, "0.08*sin(2*PI*440*t)")
+    job = plan.jobs[0]
+    Path(job.dst).parent.mkdir()
+    # What a killed matched run leaves behind: partial audio, record and XML.
+    leftovers = [Path(job.dst + ".part"), Path(outputs.record_path(job.dst) + ".part"),
+                 Path(plan.out_xml + ".part")]
+    for path in leftovers:
+        path.write_bytes(b"partial")
+    assert not runner.run().failures
+    assert record_export(lib, s, plan) == (1, 0)
+    assert outputs.matches(job, s)
+    assert [p for p in leftovers if p.exists()] == []
+    assert not list(Path(job.dst).parent.glob("*.part"))
+    assert not list(Path(job.dst).parent.glob(".cuecarry-*"))
 
 
 def record_export(lib, s, plan):
